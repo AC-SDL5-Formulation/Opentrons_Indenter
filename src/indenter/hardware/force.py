@@ -271,6 +271,20 @@ class ForceSensor:
             return self._read_raw_locked()
         return _ble.submit(self._read_raw_locked)
 
+    def read_latest(self) -> Optional[float]:
+        """Drop queued BLE samples and keep the newest one.
+
+        An empty response queue returns the previous reading immediately.
+        Protocols keep using read_raw(), which waits for the next packet.
+        """
+        if self.VIRTUAL:
+            return self._read_virtual()
+        if self._device is None:
+            return None
+        if threading.current_thread() is _ble._thread:
+            return self._read_latest_locked()
+        return _ble.submit(self._read_latest_locked)
+
     def _read_virtual(self) -> float:
         depth = self._contact_z - (self._virtual_z or 0.0)
         if depth <= 0:
@@ -286,6 +300,36 @@ class ForceSensor:
         try:
             if not self._device.read():
                 self._note_read_miss("device.read() returned False")
+                return self.last_force_n
+            sensors = self._device.get_enabled_sensors() or self._sensors or []
+            self._sensors = sensors
+            val = self._value_from_sensors(sensors)
+            if val is None:
+                self._note_read_miss("no sensor values")
+                return self.last_force_n
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            print(f"[force] read error: {self.last_error}", flush=True)
+            log.exception("Force read failed")
+            return self.last_force_n
+        self.last_force_n = val
+        self.last_error = ""
+        self._note_read_ok(val)
+        return val
+
+    def _read_latest_locked(self) -> Optional[float]:
+        if self._device is None:
+            return None
+        responses = getattr(self._device, "_responses", None)
+        if responses is None or responses.empty():
+            return self.last_force_n
+        got = False
+        try:
+            while not responses.empty():
+                if not self._device.read(timeout=50):
+                    break
+                got = True
+            if not got:
                 return self.last_force_n
             sensors = self._device.get_enabled_sensors() or self._sensors or []
             self._sensors = sensors

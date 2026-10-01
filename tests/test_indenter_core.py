@@ -1,3 +1,5 @@
+import queue
+import time
 import unittest
 from pathlib import Path
 import sys
@@ -44,6 +46,38 @@ class ProtocolTests(unittest.TestCase):
         self.assertNotIn("usbmodem", src)
 
 
+class _FakeForceChannel:
+    def __init__(self):
+        self.values = []
+        self.sensor_description = "Force"
+
+    def clear(self):
+        self.values.clear()
+
+
+class _FakeGoDirect:
+    """Minimal godirect device: read() appends one queued sample."""
+
+    def __init__(self, samples):
+        self._responses = queue.Queue()
+        self._channel = _FakeForceChannel()
+        self.read_calls = 0
+        for sample in samples:
+            self._responses.put(sample)
+
+    def read(self, timeout=50):
+        self.read_calls += 1
+        try:
+            sample = self._responses.get_nowait()
+        except queue.Empty:
+            return False
+        self._channel.values.append(sample)
+        return True
+
+    def get_enabled_sensors(self):
+        return [self._channel]
+
+
 class ForceScanTests(unittest.TestCase):
     def test_virtual_scan_lists_a_device(self):
         force = ForceSensor(virtual=True)
@@ -69,6 +103,43 @@ class ForceScanTests(unittest.TestCase):
         thread.start()
         thread.join()
         self.assertIn("ok", seen)
+
+
+class ForceLatestTests(unittest.TestCase):
+    def test_read_latest_keeps_newest_sample(self):
+        force = ForceSensor(virtual=False)
+        device = _FakeGoDirect([0.1, 0.2, 0.9])
+        force._device = device
+        force.last_force_n = 0.0
+
+        latest = force.read_latest()
+
+        self.assertEqual(latest, -0.9)
+        self.assertEqual(force.last_force_n, -0.9)
+        self.assertTrue(device._responses.empty())
+        self.assertEqual(device.read_calls, 3)
+        self.assertEqual(device._channel.values, [])
+
+    def test_read_latest_does_not_block_on_empty_queue(self):
+        force = ForceSensor(virtual=False)
+        device = _FakeGoDirect([])
+        force._device = device
+        force.last_force_n = -0.4
+
+        def slow_read(timeout=50):
+            device.read_calls += 1
+            time.sleep(1)
+            return False
+
+        device.read = slow_read
+        started = time.monotonic()
+        latest = force.read_latest()
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(latest, -0.4)
+        self.assertEqual(force.last_force_n, -0.4)
+        self.assertEqual(device.read_calls, 0)
+        self.assertLess(elapsed, 0.2)
 
 
 class LayoutTests(unittest.TestCase):

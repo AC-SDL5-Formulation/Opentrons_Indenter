@@ -137,21 +137,30 @@ def _heartbeat() -> None:
     while True:
         time.sleep(0.25)
         try:
-            if controller.running:
-                socketio.emit("status", status_payload())
-                continue
-            if cnc.connected and not cnc.VIRTUAL:
+            if not controller.running and cnc.connected and not cnc.VIRTUAL:
                 try:
                     cnc.ping()
                 except CNCMotionError as exc:
                     cnc.last_status = str(exc)
-            if force.connected:
-                if cnc.z is not None:
-                    force.set_virtual_z(cnc.z)
-                force.read_raw()
             socketio.emit("status", status_payload())
         except Exception as exc:
             print(f"[heartbeat] {type(exc).__name__}: {exc}", flush=True)
+
+
+def _force_live() -> None:
+    """Publish the newest force sample without waiting on the CNC ping."""
+    while True:
+        try:
+            if force.connected and not controller.running:
+                if cnc.z is not None:
+                    force.set_virtual_z(cnc.z)
+                previous = force.last_force_n
+                force.read_latest()
+                if force.last_force_n != previous:
+                    socketio.emit("status", status_payload())
+        except Exception as exc:
+            print(f"[force-live] {type(exc).__name__}: {exc}", flush=True)
+        time.sleep(0.02)
 
 
 @app.route("/")
@@ -425,6 +434,7 @@ def main():
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     _wrap_emit()
     threading.Thread(target=_heartbeat, daemon=True, name="indenter-heartbeat").start()
+    threading.Thread(target=_force_live, daemon=True, name="indenter-force-live").start()
     url = f"http://{HOST}:{PORT}"
     print(f"Indenter dashboard → {url}")
     if os.environ.get("INDENTER_UI_OPEN_BROWSER", "1") != "0":
