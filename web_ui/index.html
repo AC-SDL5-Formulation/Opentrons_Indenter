@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Automated Indenter</title>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="vendor/fonts.css">
   <script>
     (function () {
       var mode = localStorage.getItem("indenter.uiMode");
@@ -13,8 +13,9 @@
     })();
   </script>
   <noscript><link rel="stylesheet" href="style-low.css"></noscript>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Served from web_ui/vendor so the Pi needs no internet -->
+  <script src="vendor/socket.io.min.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -37,7 +38,7 @@
         <span id="link-dot" class="connection-dot disconnected"></span>
       </div>
       <button type="button" class="btn btn-start btn-topbar" id="btnStart" disabled>Start</button>
-      <button type="button" class="btn btn-stop btn-topbar" id="btnStop" disabled>Stop</button>
+      <button type="button" class="btn btn-stop btn-topbar" id="btnStop" disabled title="Stop measuring, lift, go home. The partial CSV stays downloadable.">Terminate</button>
       <button type="button" class="btn btn-home btn-topbar" id="btnHome" disabled>Home</button>
     </div>
   </header>
@@ -58,6 +59,11 @@
       <span class="instrument-name">Opentrons</span>
       <span class="instrument-state" id="ot-state">no protocol yet</span>
     </div>
+    <div id="cal-pill" class="instrument-pill disconnected">
+      <span class="instrument-dot"></span>
+      <span class="instrument-name">Calibration</span>
+      <span class="instrument-state" id="cal-state">unknown</span>
+    </div>
     <div class="live-force">
       Force <span id="live-force" class="mono">—</span> N
     </div>
@@ -65,7 +71,8 @@
 
   <nav class="tab-strip" aria-label="Dashboard sections">
     <button type="button" class="tab-btn active" data-tab="connect">Connect</button>
-    <button type="button" class="tab-btn" data-tab="run">Run</button>
+    <button type="button" class="tab-btn" data-tab="calibrate">Calibrate</button>
+    <button type="button" class="tab-btn" data-tab="run">Experiment</button>
     <button type="button" class="tab-btn" data-tab="prep">Prep</button>
     <button type="button" class="tab-btn" data-tab="results">Results</button>
   </nav>
@@ -101,26 +108,12 @@
         </div>
 
         <div class="card">
-          <h2>3. Home &amp; jog</h2>
-          <p class="hint">Home raises Z first, then returns to origin. Jog only after a successful home so the mill knows where it is.</p>
+          <h2>3. Calibrate</h2>
+          <p class="hint">Positions are remembered between sessions in <span class="mono">web_ui/data/machine_state.json</span>. On connect the mill is told where it is. If the last session ended mid-move, the Calibrate tab will ask you to re-zero.</p>
           <div class="button-row">
             <button type="button" class="btn btn-home" id="btnHomeCard">Home</button>
+            <button type="button" class="btn subtle" data-goto-tab="calibrate">Open Calibrate tab</button>
           </div>
-          <div class="jog-grid">
-            <span></span>
-            <button type="button" class="btn subtle jog" data-jog="y+" title="Y+">Y+</button>
-            <span></span>
-            <button type="button" class="btn subtle jog" data-jog="x-">X−</button>
-            <button type="button" class="btn subtle jog" data-jog="z+">Z+</button>
-            <button type="button" class="btn subtle jog" data-jog="x+">X+</button>
-            <span></span>
-            <button type="button" class="btn subtle jog" data-jog="y-">Y−</button>
-            <button type="button" class="btn subtle jog" data-jog="z-">Z−</button>
-          </div>
-          <label class="jog-step-label">Jog step (mm)
-            <input id="jog-step" type="number" step="0.1" value="1">
-          </label>
-          <p class="mono" id="pos-readout">X — &nbsp; Y — &nbsp; Z —</p>
         </div>
 
         <div class="card virtual-card">
@@ -138,71 +131,147 @@
       </div>
     </section>
 
-    <section id="tab-run" class="tab-panel">
-      <div class="run-grid">
+    <section id="tab-calibrate" class="tab-panel">
+      <div id="cal-banner" class="lock-banner hidden"></div>
+      <div class="cal-grid">
         <div class="card">
+          <h2>Jog</h2>
+          <p class="hint">Arrow keys move X/Y, Page Up / Page Down move Z while this tab is open (not while typing in a box).</p>
+          <div class="jog-layout">
+            <div class="jog-grid">
+              <span></span>
+              <button type="button" class="btn subtle jog" data-jog="y+" title="Y+">Y+</button>
+              <span></span>
+              <button type="button" class="btn subtle jog" data-jog="x-">X−</button>
+              <button type="button" class="btn btn-home jog-home" id="btnHomeJog" title="Lift Z, then go to 0,0,0">⌂</button>
+              <button type="button" class="btn subtle jog" data-jog="x+">X+</button>
+              <span></span>
+              <button type="button" class="btn subtle jog" data-jog="y-">Y−</button>
+              <span></span>
+            </div>
+            <div class="jog-z">
+              <button type="button" class="btn subtle jog" data-jog="z+">Z+</button>
+              <button type="button" class="btn subtle jog" data-jog="z-">Z−</button>
+            </div>
+          </div>
+          <div class="chip-row" id="jog-steps">
+            <span class="chip-label">Step</span>
+            <button type="button" class="chip" data-step="0.05">0.05</button>
+            <button type="button" class="chip" data-step="0.1">0.1</button>
+            <button type="button" class="chip active" data-step="1">1</button>
+            <button type="button" class="chip" data-step="5">5</button>
+            <button type="button" class="chip" data-step="10">10 mm</button>
+          </div>
+          <p class="pos-big mono" id="pos-readout">X —   Y —   Z —</p>
+          <label class="ui-switch-row" title="Only for finding the origin when the remembered position is wrong">
+            <span class="ui-switch"><input type="checkbox" id="jog-nolimits"><span class="ui-switch-track"></span></span>
+            <span class="ui-switch-label">Ignore soft limits (origin finding only)</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>Calibrate</h2>
+          <ol class="cal-steps">
+            <li id="cal-step-origin">
+              <div class="cal-step-head"><span class="cal-num">1</span><strong>Origin</strong><span class="cal-badge" id="cal-origin-badge">—</span></div>
+              <p class="hint">Only needed the first time, or after a crash/power cut. Jog until the probe is at your origin (Z fully up, the corner the mill starts from), then click <em>Set origin here</em>. This spot becomes X0 Y0 Z0.</p>
+              <button type="button" class="btn subtle" id="btnSetOrigin">Set origin here</button>
+            </li>
+            <li id="cal-step-a1">
+              <div class="cal-step-head"><span class="cal-num">2</span><strong>Well A1</strong><span class="cal-badge" id="cal-a1-badge">—</span></div>
+              <p class="hint">Go to A1, lower to the check height, jog X/Y until the probe is centred over the well. Save it, or confirm the saved position is still right. Well spacing stays 13.08 mm (from <span class="mono">location_status.yaml</span>).</p>
+              <div class="dual-fields">
+                <label>Check height Z (mm)
+                  <input id="cal-check-z" type="number" step="0.5" value="0" max="0" min="-40">
+                </label>
+                <label>A1 saved at
+                  <input id="cal-a1-readout" type="text" readonly value="—">
+                </label>
+              </div>
+              <div class="button-row">
+                <button type="button" class="btn btn-home" id="btnGotoA1">Go to A1</button>
+                <button type="button" class="btn btn-start" id="btnSaveA1">Save A1 here</button>
+                <button type="button" class="btn subtle" id="btnConfirmA1">A1 is centred, confirm</button>
+                <button type="button" class="btn subtle" id="btnResetA1" title="Forget the saved A1 and use the YAML value">Reset to YAML</button>
+              </div>
+            </li>
+            <li id="cal-step-check">
+              <div class="cal-step-head"><span class="cal-num">3</span><strong>Spot-check another well</strong></div>
+              <p class="hint">Optional. Click a well to send the probe there at the check height.</p>
+              <div id="cal-plate" class="plate plate-small"></div>
+            </li>
+          </ol>
+          <p class="status-text" id="cal-msg"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-run" class="tab-panel">
+      <div id="run-banner" class="lock-banner hidden"></div>
+      <div class="exp-grid">
+        <div class="card plate-card">
           <div class="card-title-row">
-            <h2>Wells</h2>
+            <h2>48-well plate</h2>
             <div class="legend-inline">
               <span><i class="swatch pending"></i>Selected</span>
-              <span><i class="swatch active"></i>Active</span>
+              <span><i class="swatch active"></i>Measuring</span>
               <span><i class="swatch done"></i>Done</span>
+              <span><i class="swatch stopped"></i>Stopped</span>
               <span><i class="swatch skipped"></i>Skipped</span>
             </div>
           </div>
-          <p class="hint">Click wells on <span class="mono">main_rack_A</span>. Run order is left-to-right, top-to-bottom among selected wells.</p>
-          <div id="well-grid" class="well-grid"></div>
+          <p class="hint">Click or drag across wells to select. Click a row letter or column number to select the whole line. The small number is run order.</p>
+          <div id="well-grid" class="plate"></div>
           <div class="button-row">
+            <button type="button" class="btn subtle" id="btnSelectAll">Select all</button>
             <button type="button" class="btn subtle" id="btnSelectNone">Clear</button>
-            <button type="button" class="btn subtle" id="btnSelectRow0">First row</button>
+            <span class="selection-summary" id="selection-summary">0 wells</span>
           </div>
         </div>
 
         <div class="card">
-          <h2>Design experiment</h2>
-          <form id="run-form" class="run-form">
-            <label>Experiment name
-              <input id="experiment-name" type="text" placeholder="e.g. hydrogel batch 18 Apr">
-            </label>
-            <label>Mode
-              <select id="run-mode">
-                <option value="stress_strain">Stress–strain</option>
-                <option value="relaxation">Relaxation</option>
-              </select>
+          <h2>Experiment</h2>
+          <form id="run-form" class="run-form" onsubmit="return false">
+            <label>Experiment name (used in the CSV name)
+              <input id="experiment-name" type="text" placeholder="e.g. D100_8wt_0.5PDA">
             </label>
             <div class="dual-fields">
-              <label>Contact area (mm²)
-                <input id="contact-area" type="number" step="0.01" value="25.52">
+              <label>Mode
+                <select id="run-mode" data-setting="mode">
+                  <option value="stress_strain">Stress–strain</option>
+                  <option value="relaxation">Relaxation</option>
+                </select>
               </label>
               <label>Expected height (mm)
-                <input id="expected-height" type="number" step="0.1" value="0">
+                <input type="number" step="0.5" data-setting="expected_height">
               </label>
             </div>
-            <p class="formula-hint">σ (MPa) = F (N) / A (mm²). Default A = 25.52 mm² from the old 25520 constant. Force is always stored so stress can be recomputed. Do not mix these CSVs with older runs.</p>
             <div class="dual-fields">
               <label>Force stop (N)
-                <input id="force-stop" type="number" step="0.1" value="2">
+                <input type="number" step="0.1" data-setting="force_stop_n">
               </label>
-              <label>Crack drop
-                <input id="crack-drop" type="number" step="0.05" min="0" max="1" value="0.65">
+              <label>Contact area (mm²)
+                <input type="number" step="0.01" data-setting="contact_area_mm2">
               </label>
             </div>
-            <label id="relax-hold-wrap">Relaxation hold (fraction of height)
-              <input id="relax-hold" type="number" step="0.01" value="0.05">
-            </label>
-            <div class="toggles">
-              <label class="ui-switch-row"><span class="ui-switch"><input type="checkbox" id="tog-coarse" checked><span class="ui-switch-track"></span></span><span class="ui-switch-label">Coarse approach</span></label>
-              <label class="ui-switch-row"><span class="ui-switch"><input type="checkbox" id="tog-fine" checked><span class="ui-switch-track"></span></span><span class="ui-switch-label">Fine approach</span></label>
-              <label class="ui-switch-row"><span class="ui-switch"><input type="checkbox" id="tog-indent" checked><span class="ui-switch-track"></span></span><span class="ui-switch-label">Indent (or hold in relaxation)</span></label>
-              <label class="ui-switch-row"><span class="ui-switch"><input type="checkbox" id="tog-crack" checked><span class="ui-switch-track"></span></span><span class="ui-switch-label">Stop on crack</span></label>
-              <label class="ui-switch-row"><span class="ui-switch"><input type="checkbox" id="tog-home" checked><span class="ui-switch-track"></span></span><span class="ui-switch-label">Home at end</span></label>
-            </div>
+            <p class="formula-hint">σ (kPa) = F / A × 1000. Same numbers as main's <span class="mono">stress_mPa</span> column, now labelled with the correct unit.</p>
+            <details class="advanced" id="advanced">
+              <summary>Advanced: every value from main's script <span class="adv-changed" id="adv-changed"></span></summary>
+              <div id="advanced-body"></div>
+              <button type="button" class="btn subtle" id="btnResetDefaults">Reset all to main defaults</button>
+            </details>
           </form>
-          <p class="protocol-line" id="protocol-line">Waiting for run…</p>
         </div>
 
         <div class="card fill-col">
-          <h2>Live curve</h2>
+          <div class="card-title-row">
+            <h2>Live</h2>
+            <div class="live-meta">
+              <span class="mono" id="live-well">—</span>
+              <span class="protocol-line" id="protocol-line">Waiting for run…</span>
+              <button type="button" class="btn subtle" id="btnDownloadLive" disabled>Download CSV</button>
+            </div>
+          </div>
           <div class="plot-wrap">
             <canvas id="force-plot"></canvas>
           </div>
@@ -258,25 +327,36 @@
     <section id="tab-results" class="tab-panel">
       <div class="card">
         <div class="card-title-row">
-          <h2>Last run</h2>
-          <button type="button" class="btn subtle" id="btnDownloadCsv">Download CSV</button>
+          <h2>Saved CSVs</h2>
+          <div class="button-row">
+            <button type="button" class="btn subtle" id="btnRefreshFiles">Refresh</button>
+            <button type="button" class="btn btn-home" id="btnDownloadCsv">Download latest</button>
+          </div>
         </div>
-        <p class="hint" id="results-hint">Nothing saved yet.</p>
+        <p class="hint">Every run is written to <span class="mono">results/</span> point by point, so a terminated run keeps everything measured up to the stop. A matching <span class="mono">.settings.json</span> records the settings used.</p>
         <div class="tbl-wrap">
+          <table class="chan-table">
+            <thead><tr><th>File</th><th>Rows</th><th>Saved</th><th></th></tr></thead>
+            <tbody id="files-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-title-row">
+          <h2>Current run points</h2>
+          <span class="hint" id="results-hint">Nothing measured yet.</span>
+        </div>
+        <div class="tbl-wrap results-scroll">
           <table class="chan-table">
             <thead>
               <tr>
-                <th>Well</th><th>Point</th><th>Force (N)</th><th>Stress (MPa)</th>
-                <th>Distance (mm)</th><th>Time (s)</th>
+                <th>Well</th><th>Point</th><th>Distance (mm)</th><th>Force (N)</th>
+                <th>Strain (%)</th><th>Stress (kPa)</th>
               </tr>
             </thead>
             <tbody id="results-body"></tbody>
           </table>
         </div>
-      </div>
-      <div class="card" style="margin-top:16px">
-        <h2>History on this lab PC</h2>
-        <ul id="history-list" class="history-list"></ul>
       </div>
     </section>
   </main>

@@ -21,8 +21,16 @@ sys.path.insert(0, str(ROOT))
 
 from indenter.hardware.cnc import CNCMotionError, CNC_Machine  # noqa: E402
 from indenter.hardware.force import ForceSensor, ForceSensorError  # noqa: E402
+from indenter.hardware.state import MachineState  # noqa: E402
+from indenter.plate import well_label  # noqa: E402
 from indenter.ot.protocol_gen import DEFAULT_OT, generate_protocol  # noqa: E402
-from indenter.paths import DATA_DIR, DEVICES_JSON, HISTORY_JSON, RESULTS_DIR  # noqa: E402
+from indenter.paths import (  # noqa: E402
+    DATA_DIR,
+    DEVICES_JSON,
+    HISTORY_JSON,
+    MACHINE_STATE_JSON,
+    RESULTS_DIR,
+)
 from indenter.run.controller import IndentController  # noqa: E402
 from indenter.run.settings import RunSettings  # noqa: E402
 
@@ -36,7 +44,8 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 _lock = threading.Lock()
 _virtual = False
-cnc = CNC_Machine(virtual=False)
+machine_state = MachineState(MACHINE_STATE_JSON)
+cnc = CNC_Machine(virtual=False, state=machine_state)
 force = ForceSensor(virtual=False)
 controller = IndentController(cnc, force, emit=lambda _e, _p: None)
 ot_protocol_ready = False
@@ -105,13 +114,20 @@ def status_payload() -> dict:
         run_state = "STOPPING"
     elif controller.running:
         run_state = "RUNNING"
-    ready = (_virtual or (cnc.connected and force.connected)) and not controller.running
+    lock_reason = "" if _virtual else machine_state.lock_reason()
+    hardware_ok = _virtual or (cnc.connected and force.connected)
+    ready = hardware_ok and not controller.running and not lock_reason
     return {
         "virtual": _virtual,
         "run": run_state,
         "step": controller.current_step,
         "well": controller.current_well,
         "ready": ready,
+        "lock_reason": lock_reason,
+        "calibration": machine_state.summary(),
+        "csv_name": Path(controller.last_csv).name if controller.last_csv else "",
+        "rows": len(controller.results),
+        "well_states": {str(k): v for k, v in controller.well_states.items()},
         "error": controller.error or force.last_error,
         "ot_protocol_ready": ot_protocol_ready,
         "cnc": {
@@ -138,10 +154,14 @@ def _heartbeat() -> None:
         time.sleep(0.25)
         try:
             if not controller.running and cnc.connected and not cnc.VIRTUAL:
-                try:
-                    cnc.ping()
-                except CNCMotionError as exc:
-                    cnc.last_status = str(exc)
+                # Skip the ping while a jog/home holds the serial port.
+                if cnc._io.acquire(blocking=False):
+                    try:
+                        cnc.ping()
+                    except CNCMotionError as exc:
+                        cnc.last_status = str(exc)
+                    finally:
+                        cnc._io.release()
             socketio.emit("status", status_payload())
         except Exception as exc:
             print(f"[heartbeat] {type(exc).__name__}: {exc}", flush=True)
@@ -199,6 +219,12 @@ def api_virtual():
         if cnc.x is None:
             cnc.x = cnc.y = cnc.z = 0.0
     else:
+        # Drop the simulated coordinates; the real head is where the file says.
+        pos = machine_state.position
+        if pos:
+            cnc.x, cnc.y, cnc.z = pos["x"], pos["y"], pos["z"]
+        else:
+            cnc.x = cnc.y = cnc.z = None
         if cnc._ser is None:
             cnc.connected = False
             cnc.last_status = "not connected"
@@ -226,17 +252,31 @@ def api_cnc_connect():
 
 @app.route("/api/cnc/disconnect", methods=["POST"])
 def api_cnc_disconnect():
+    """Park at home before letting go, so the next power-on starts at the origin."""
+    body = request.get_json(silent=True) or {}
+    park = body.get("park", True)
+    note = ""
+    if controller.running:
+        return jsonify({"ok": False, "error": "Terminate the run first."}), 409
+    if park and cnc.connected and not cnc.VIRTUAL and not machine_state.dirty and cnc.x is not None:
+        try:
+            cnc.home(allow_abort=False)
+            note = "Parked at home."
+        except Exception as exc:
+            note = f"Could not park ({exc}); position saved where it stopped."
     cnc.disconnect()
     socketio.emit("status", status_payload())
-    return jsonify(status_payload())
+    return jsonify({"ok": True, "message": note, **status_payload()})
 
 
 @app.route("/api/cnc/home", methods=["POST"])
 def api_cnc_home():
     if not (cnc.connected or _virtual):
         return jsonify({"ok": False, "error": "Connect the CNC first."}), 400
+    if controller.running:
+        return jsonify({"ok": False, "error": "A run is in progress. Use Terminate."}), 409
     try:
-        cnc.home(allow_abort=True)
+        cnc.home(allow_abort=False)
         socketio.emit("status", status_payload())
         return jsonify({"ok": True, **status_payload()})
     except (CNCMotionError, KeyboardInterrupt) as exc:
@@ -247,6 +287,8 @@ def api_cnc_home():
 def api_cnc_jog():
     if not (cnc.connected or _virtual):
         return jsonify({"ok": False, "error": "Connect the CNC first."}), 400
+    if controller.running:
+        return jsonify({"ok": False, "error": "A run is in progress."}), 409
     body = request.get_json(silent=True) or {}
     try:
         cnc.jog(
@@ -254,6 +296,7 @@ def api_cnc_jog():
             dy=float(body.get("dy") or 0),
             dz=float(body.get("dz") or 0),
             speed=int(body.get("speed") or 500),
+            ignore_limits=bool(body.get("ignore_limits")),
         )
         socketio.emit("status", status_payload())
         return jsonify({"ok": True, **status_payload()})
@@ -303,7 +346,7 @@ def api_force_disconnect():
 def api_force_zero():
     if not force.connected:
         return jsonify({"ok": False, "error": "Connect the force sensor first."}), 400
-    blank = force.zero()
+    blank = force.zero(16, False)
     socketio.emit("status", status_payload())
     return jsonify({"ok": True, "blank": blank, **status_payload()})
 
@@ -319,6 +362,8 @@ def api_run_start():
                 "error": "Connect CNC and force sensor (green lights), or turn on Virtual mode.",
             }
         ), 400
+    if not _virtual and machine_state.lock_reason():
+        return jsonify({"ok": False, "error": machine_state.lock_reason()}), 423
     body = request.get_json(silent=True) or {}
     settings = RunSettings.from_dict(body)
     settings.virtual = _virtual
@@ -347,6 +392,12 @@ def api_run_stop():
     return jsonify({"ok": True, **status_payload()})
 
 
+@app.route("/api/settings/defaults")
+def api_settings_defaults():
+    """main's defaults, so the UI can show and reset every field."""
+    return jsonify(RunSettings().to_dict())
+
+
 @app.route("/api/results")
 def api_results():
     hist = _load_json(HISTORY_JSON, [])
@@ -354,20 +405,167 @@ def api_results():
         {
             "current": controller.results[-400:],
             "csv": controller.last_csv,
+            "csv_name": Path(controller.last_csv).name if controller.last_csv else "",
             "history": hist,
         }
     )
 
 
+def _csv_files():
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    return sorted(RESULTS_DIR.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+@app.route("/api/results/files")
+def api_results_files():
+    out = []
+    for p in _csv_files():
+        try:
+            with open(p, "r") as fh:
+                rows = max(0, sum(1 for _ in fh) - 1)
+        except OSError:
+            rows = None
+        out.append(
+            {
+                "name": p.name,
+                "rows": rows,
+                "size": p.stat().st_size,
+                "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds"),
+                "live": controller.running and str(p) == controller.last_csv,
+            }
+        )
+    return jsonify({"files": out})
+
+
+@app.route("/api/results/file/<path:name>")
+def api_results_file(name):
+    path = (RESULTS_DIR / name).resolve()
+    if path.parent != RESULTS_DIR.resolve() or path.suffix != ".csv" or not path.exists():
+        return jsonify({"ok": False, "error": "No such CSV."}), 404
+    return send_file(path, as_attachment=True, download_name=path.name, mimetype="text/csv")
+
+
 @app.route("/api/results/csv")
 def api_results_csv():
+    """Current (or partial) run CSV; falls back to the newest file."""
     path = controller.last_csv
     if not path or not Path(path).exists():
-        files = sorted(RESULTS_DIR.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = _csv_files()
         if not files:
             return jsonify({"ok": False, "error": "No CSV yet. Run an experiment first."}), 404
         path = str(files[0])
-    return send_file(path, as_attachment=True, download_name=Path(path).name)
+    return send_file(path, as_attachment=True, download_name=Path(path).name, mimetype="text/csv")
+
+
+# ---------------- calibration ----------------
+def _cal_guard():
+    if controller.running:
+        return jsonify({"ok": False, "error": "A run is in progress."}), 409
+    if not (cnc.connected or _virtual):
+        return jsonify({"ok": False, "error": "Connect the CNC first."}), 400
+    return None
+
+
+def _cal_location(body) -> str:
+    name = (body or {}).get("location") or "main_rack_A"
+    if name not in cnc.LOCATIONS:
+        raise CNCMotionError(f"Unknown location {name}")
+    return name
+
+
+@app.route("/api/calibrate/set_origin", methods=["POST"])
+def api_cal_set_origin():
+    bad = _cal_guard()
+    if bad:
+        return bad
+    cnc.set_origin_here()
+    socketio.emit("status", status_payload())
+    return jsonify({"ok": True, "message": "This spot is now X0 Y0 Z0.", **status_payload()})
+
+
+@app.route("/api/calibrate/goto_well", methods=["POST"])
+def api_cal_goto_well():
+    """Safe move (Z up, travel, down) to a well centre at a chosen check height."""
+    bad = _cal_guard()
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    try:
+        name = _cal_location(body)
+        index = int(body.get("index", 0))
+        x, y, _z = cnc.get_location_position(name, index)
+        z = float(body.get("z", cnc.Z_HIGH_BOUND))
+        cnc.move_to_point_safe(x, y, z, speed=int(body.get("speed") or 3000), allow_abort=False)
+        socketio.emit("status", status_payload())
+        return jsonify({"ok": True, "message": f"At {well_label(index)} (X{x} Y{y} Z{z}).", **status_payload()})
+    except (CNCMotionError, KeyError, ValueError) as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/calibrate/save_a1", methods=["POST"])
+def api_cal_save_a1():
+    bad = _cal_guard()
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    try:
+        name = _cal_location(body)
+    except CNCMotionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if cnc.x is None or cnc.y is None:
+        return jsonify({"ok": False, "error": "Position unknown."}), 400
+    if machine_state.dirty and not _virtual:
+        return jsonify({"ok": False, "error": "Set the origin first (last move never finished)."}), 423
+    if _virtual:
+        return jsonify({"ok": False, "error": "Turn Virtual mode off to save a real calibration."}), 400
+    machine_state.save_a1(name, cnc.x, cnc.y)
+    try:
+        cnc.retract_z(z_safe=cnc.Z_HIGH_BOUND, allow_abort=False)
+    except Exception:
+        pass
+    socketio.emit("status", status_payload())
+    return jsonify(
+        {"ok": True, "message": f"A1 saved at X{cnc.x} Y{cnc.y}.", "layout": cnc.layout(name), **status_payload()}
+    )
+
+
+@app.route("/api/calibrate/confirm_a1", methods=["POST"])
+def api_cal_confirm_a1():
+    """Keep the saved A1 (the probe landed centred)."""
+    bad = _cal_guard()
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    try:
+        name = _cal_location(body)
+    except CNCMotionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if machine_state.dirty:
+        return jsonify({"ok": False, "error": "Set the origin first (last move never finished)."}), 423
+    if machine_state.position is None:
+        return jsonify({"ok": False, "error": "Set the origin first."}), 423
+    ax, ay, _ = cnc.get_location_position(name, 0)
+    if cnc.x is None or abs(cnc.x - ax) > 0.01 or abs(cnc.y - ay) > 0.01:
+        return jsonify({"ok": False, "error": "Click Go to A1 first, check it is centred, then confirm."}), 400
+    machine_state.confirm_a1()
+    socketio.emit("status", status_payload())
+    return jsonify({"ok": True, "message": "A1 confirmed. Runs unlocked.", **status_payload()})
+
+
+@app.route("/api/calibrate/reset_a1", methods=["POST"])
+def api_cal_reset_a1():
+    """Forget the saved A1 and fall back to location_status.yaml."""
+    bad = _cal_guard()
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    name = body.get("location") or "main_rack_A"
+    with machine_state._lock:
+        (machine_state.data.get("calibration") or {}).pop(name, None)
+        machine_state.data["calibrated"] = False
+        machine_state._save()
+    socketio.emit("status", status_payload())
+    return jsonify({"ok": True, "message": "A1 reset to the YAML value. Confirm it before running.", **status_payload()})
 
 
 @app.route("/api/ot/defaults")

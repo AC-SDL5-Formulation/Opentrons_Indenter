@@ -184,26 +184,44 @@ rfkill unblock bluetooth
 
 Green Force pill + a Newton number (even `0.000`) means it worked. The site remembers the last sensor name.
 
-### 3. Home (and optional jog)
+### 3. Calibrate (Calibrate tab)
 
-Click **Home**. The mill raises Z first, then goes to origin. Jog only after a successful home.
+The 3018 has **no limit switches**, so it does not know where it is when it powers on. The dashboard remembers the last confirmed position in `web_ui/data/machine_state.json` (written after every move) and tells GRBL where it is (`G92`) each time you connect. **Disconnect** parks the head at home first.
+
+**Start** stays locked (🔒 banner) until calibration is done. You only need to do this the first time, after a crash or power cut, or if someone moved the gantry by hand.
+
+1. **Origin.** Jog until the probe is at your origin (Z fully up, the corner the mill starts from). Click **Set origin here**. That spot becomes X0 Y0 Z0. If the remembered position is wrong and a jog is refused, turn on *Ignore soft limits* while you find the origin.
+2. **A1.** Set a check height (e.g. `-10`), click **Go to A1**, then jog X/Y until the probe is centred over the well. Click **Save A1 here**, or **A1 is centred, confirm** if the saved spot was already right. Only A1's X/Y are saved. Well spacing (13.08 mm) and Z still come from `location_status.yaml`.
+3. **Spot-check (optional).** Click any well on the small plate to send the probe there.
+
+Keyboard shortcuts on this tab: arrow keys = X/Y, Page Up/Down = Z. The step size is set by the chips (0.05 to 10 mm).
+
+**Reset to YAML** forgets the saved A1 and uses `x_origin`/`y_origin` from `location_status.yaml` again.
 
 ### Virtual mode
 
-Turn on **Virtual CNC + force** to click through Run without moving hardware. Turn it off before a real indent.
+Turn on **Virtual CNC + force** to click through an experiment without moving hardware (the calibration lock is bypassed). Turn it off before a real indent.
 
 ---
 
-## Run an indent (Run tab)
+## Run an experiment (Experiment tab)
 
-1. Click wells on the `main_rack_A` grid (well 0 is selected by default).
-2. Choose **Stress–strain** or **Relaxation**.
-3. Check the switches you want (coarse / fine / indent / stop on crack / home at end) instead of commenting code.
-4. Contact area default is **25.52 mm²**. Stress is `σ (MPa) = F (N) / A (mm²)`. Do not mix these CSVs with older spreadsheet numbers.
-5. Press **Start**. Watch the live force curve.
-6. **Stop** raises Z, then homes. Use that if anything looks wrong.
+1. **Pick wells** on the 48-well plate: click, drag across wells, or click a row letter / column number to select a whole line. The small number on each well is the run order, which is the same order as `main`'s script (index 0, 1, 2… along X first).
+   - Plate labels: letters A–F step along X, numbers 1–8 step along Y, with A1 at the calibrated origin. The CSV stores both `well_id` (e.g. `B2`) and `well_index` (e.g. `7`).
+2. Name the experiment (used in the CSV file name).
+3. The main fields are expected height (18 mm), force stop (5 N) and contact area (25.52 mm²). **Advanced** shows every other number from `main`'s `move_to_locations.py`: coarse/fine approach, indent step, crack detection, blank, height formula. Anything you change is highlighted with the `main` value next to it. **Reset all to main defaults** puts everything back.
+4. Press **Start**. The live plot shows force vs distance, one line per well.
+5. **Terminate** stops measuring, lifts Z, and goes home. Everything measured so far, including the well that was interrupted, is already in the CSV. **Download partial CSV** works during and after the run.
 
-Results land in the **Results** tab and as a CSV under `results/`.
+Calculations are unchanged from `main`:
+
+- height = (z_value − 0.05·r) + 22, where r is the fine-approach step that found contact
+- strain % = distance / height × 100
+- stress = F / 25.52 mm² × 1000. This is the same number `main` wrote as `stress_mPa`, but the unit is really **kPa**, so the column is now `stress_kPa`.
+
+### Results tab
+
+Lists every CSV in `results/` with a download link. Each CSV has a matching `.settings.json` with the exact settings and wells used. Rows are written to disk as they are measured, so a crash still leaves the data up to that point.
 
 ---
 
@@ -230,5 +248,7 @@ Custom labware names (`allen_8_wellplate_20000ul`, `testwell`) must already exis
 | Terminal looks frozen after Bluetooth commands | You may be inside `[bluetooth]#`. Type `quit` and Enter. Next time run those lines **one at a time**. |
 | Force connected but no number | Wait a second, click Zero |
 | Pi UI feels frozen | Stay on **Low Object** |
+| Runs locked after a crash | Calibrate tab → Set origin here (with the probe at your origin) → Go to A1 → confirm or save |
+| Probe lands off-centre | Calibrate tab → Go to A1 → jog → Save A1 here |
 
 Legacy scripts (`move_to_locations.py`, `elastic_relaxation.py`, `opentrons_newsetup.py`) still work if you need the old terminal flow. Day-to-day use is the dashboard.

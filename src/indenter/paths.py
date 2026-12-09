@@ -10,3 +10,4 @@ RESULTS_DIR = REPO_ROOT / "results"
 DEVICES_JSON = DATA_DIR / "devices.json"
 HISTORY_JSON = DATA_DIR / "history.json"
 GDX_DIR = REPO_ROOT
+MACHINE_STATE_JSON = DATA_DIR / "machine_state.json"

@@ -552,3 +552,146 @@ select, input[type="text"], input[type="number"] {
   }
 }
 
+
+/* ===================== ianV2: calibration + experiment ===================== */
+.hidden { display: none !important; }
+
+.lock-banner {
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 159, 10, 0.45);
+  background: rgba(255, 159, 10, 0.12);
+  color: var(--color-yellow-text);
+  font-weight: 600;
+  font-size: 13px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.lock-banner.ok {
+  border-color: var(--accent-teal-border);
+  background: var(--accent-teal-subtle);
+  color: rgb(10, 110, 104);
+}
+
+.cal-grid { display: grid; gap: 16px; grid-template-columns: minmax(280px, 0.8fr) 1.2fr; align-items: start; }
+.exp-grid { display: grid; gap: 16px; grid-template-columns: 1.25fr 1fr; align-items: start; }
+
+/* jog */
+.jog-layout { display: flex; gap: 18px; align-items: center; margin: 6px 0 12px; }
+.jog-grid { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 48px); gap: 6px; }
+.jog-grid .btn, .jog-z .btn { padding: 0; font-family: var(--font-mono); font-weight: 600; }
+.jog-z { display: grid; grid-template-rows: 48px 48px; gap: 6px; width: 56px; }
+.jog-home { font-size: 18px; }
+.chip-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0 10px; }
+.chip-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-right: 4px; }
+.chip {
+  border: 1px solid var(--glass-border-subtle);
+  background: rgba(255,255,255,0.6);
+  border-radius: var(--radius-pill);
+  padding: 4px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.chip.active { background: var(--accent-teal); border-color: var(--accent-teal); color: #fff; }
+.pos-big {
+  font-size: 17px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.6);
+  border: 1px solid var(--glass-border-subtle);
+  margin: 4px 0 12px;
+  white-space: pre;
+}
+
+/* calibration steps */
+.cal-steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.cal-steps > li {
+  border: 1px solid var(--glass-border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  background: rgba(255,255,255,0.45);
+}
+.cal-step-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.cal-num {
+  width: 24px; height: 24px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-teal); color: #fff; font-weight: 700; font-size: 12px;
+}
+.cal-badge {
+  margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  padding: 2px 10px; border-radius: var(--radius-pill);
+  background: rgba(160,190,185,0.25); color: var(--text-secondary);
+}
+.cal-badge.ok { background: rgba(48, 209, 88, 0.18); color: var(--color-green-text); }
+.cal-badge.warn { background: rgba(255, 159, 10, 0.18); color: var(--color-yellow-text); }
+input[readonly] { background: rgba(240, 246, 245, 0.8); color: var(--text-secondary); }
+
+/* plate */
+.plate {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.plate .plate-head {
+  border: none; background: transparent; cursor: pointer;
+  font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+  color: var(--text-secondary); border-radius: 8px; padding: 0;
+}
+.plate .plate-head:hover { background: var(--accent-teal-subtle); color: rgb(10,110,104); }
+.plate .plate-corner { cursor: default; }
+.plate .well {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 0;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+}
+.plate .well .order {
+  position: absolute; top: -4px; right: -4px;
+  min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-teal); color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.plate .well.a1 { box-shadow: 0 0 0 2px rgba(15,166,155,0.35) inset; }
+.plate .well.here { outline: 3px solid var(--accent-teal); outline-offset: 2px; }
+.well.stopped { background: rgba(255, 59, 48, 0.12); border-color: rgba(196, 40, 32, 0.45); }
+.swatch.stopped { background: rgb(196, 40, 32); }
+.plate-small .well { font-size: 10px; }
+.selection-summary { margin-left: auto; align-self: center; font-size: 13px; color: var(--text-secondary); }
+
+/* advanced settings */
+.advanced { margin-top: 6px; border: 1px solid var(--glass-border-subtle); border-radius: var(--radius-sm); padding: 8px 12px; background: rgba(255,255,255,0.4); }
+.advanced summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--text-secondary); }
+.adv-changed { color: var(--color-yellow-text); font-weight: 700; margin-left: 6px; }
+.adv-group { margin: 12px 0 4px; }
+.adv-group h3 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); margin: 0 0 6px; }
+.adv-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.adv-fields label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; font-size: 12px; }
+.adv-fields label .def { font-weight: 400; color: var(--text-muted); font-size: 11px; }
+.adv-fields label.changed input { border-color: var(--color-yellow); background: rgba(255,159,10,0.07); }
+.adv-fields .ui-switch-row { grid-column: span 1; }
+.adv-fields .ui-switch-row.changed .ui-switch-label { color: var(--color-yellow-text); }
+
+.live-meta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.live-meta .protocol-line { margin: 0; }
+.results-scroll { max-height: 420px; overflow-y: auto; }
+.chan-table a { color: rgb(10, 110, 104); font-weight: 600; }
+.badge-live { font-size: 10px; font-weight: 700; padding: 1px 8px; border-radius: var(--radius-pill); background: rgba(255,159,10,0.2); color: var(--color-yellow-text); margin-left: 6px; }
+
+@media (max-width: 900px) {
+  .cal-grid, .exp-grid { grid-template-columns: 1fr; }
+}
+.run-form label.ui-switch-row { flex-direction: row; align-items: center; }
+.adv-fields .ui-switch-row { grid-column: 1 / -1; margin: 2px 0; }
+.card label.ui-switch-row { flex-direction: row; align-items: center; }
+.plate-small { max-width: 560px; }

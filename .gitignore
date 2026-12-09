@@ -8,3 +8,4 @@ web_ui/data/*
 results/*.csv
 *.egg-info/
 .cursor/
+results/*.settings.json

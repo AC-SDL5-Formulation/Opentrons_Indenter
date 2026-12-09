@@ -388,29 +388,33 @@ class ForceSensor:
             self._last_printed_n = val
 
     def read_stable(self, n: int = 8) -> float:
-        val = 0.0
-        last = 0.0
-        for q in range(n):
-            sample = self.read_raw()
-            if sample is None:
-                sample = 0.0
-            last = sample
-            if q > 6:
-                val = sample - self.blank
-        if n < 8:
-            val = last - self.blank
-        return val
+        """Read n packets and keep the last one, minus the blank.
 
-    def zero(self) -> float:
-        total = 0.0
-        count = 0
-        for _ in range(8):
+        Same as main: for q in range(8): ... if q > 6: value = reading - blank
+        """
+        last = 0.0
+        for _ in range(max(1, int(n))):
+            sample = self.read_raw()
+            last = 0.0 if sample is None else sample
+        return last - self.blank
+
+    def zero(self, reads: int = 16, average: bool = False) -> float:
+        """Set the blank.
+
+        average=False matches main: read 16 times and keep the last reading.
+        average=True uses the mean of the reads instead.
+        """
+        samples = []
+        for _ in range(max(1, int(reads))):
             sample = self.read_raw()
             if sample is not None:
-                total += sample
-                count += 1
-            time.sleep(0.05)
-        self.blank = (total / count) if count else 0.0
+                samples.append(sample)
+        if not samples:
+            self.blank = 0.0
+        elif average:
+            self.blank = sum(samples) / len(samples)
+        else:
+            self.blank = samples[-1]
         return self.blank
 
     def _import_godirect(self):
