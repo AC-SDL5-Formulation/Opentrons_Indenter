@@ -80,6 +80,12 @@ class MachineState:
             self.data["position"] = {"x": x, "y": y, "z": z}
             self._save()
 
+    def mark_dirty(self, reason: str = "") -> None:
+        """A move failed (alarm, hold, timeout): position is no longer trusted."""
+        with self._lock:
+            self.data.update(dirty=True, calibrated=False, last_error=reason)
+            self._save()
+
     # ---------- calibration ----------
     def set_origin(self) -> None:
         """User confirmed the head is at the physical origin (0,0,0)."""
@@ -89,6 +95,7 @@ class MachineState:
                 moving=False,
                 target=None,
                 dirty=False,
+                last_error="",
                 calibrated=False,  # A1 still needs confirming in this frame
                 origin_set_at=_now(),
             )
@@ -126,9 +133,11 @@ class MachineState:
     def lock_reason(self) -> str:
         """Empty string means runs are allowed."""
         if self.dirty:
+            why = self.data.get("last_error") or "crash or power loss"
             return (
-                "Last move never finished (crash or power loss). Jog to your origin, "
-                "click Set origin here, then confirm A1."
+                f"Position no longer trusted ({why}). If the CNC pill shows an alarm, click "
+                "Clear alarm. Then jog to your origin (turn on Ignore soft limits if needed), "
+                "click Set origin here, and confirm A1."
             )
         if self.position is None:
             return "Position unknown. Jog to your origin, click Set origin here, then confirm A1."
@@ -144,5 +153,6 @@ class MachineState:
             "origin_set_at": self.data.get("origin_set_at"),
             "calibration": self.data.get("calibration") or {},
             "lock_reason": self.lock_reason(),
+            "last_error": self.data.get("last_error") or "",
             "updated_at": self.data.get("updated_at"),
         }

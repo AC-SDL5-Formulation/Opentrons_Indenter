@@ -116,8 +116,41 @@ class CNC_Machine:
         with self._io:
             self._ser.reset_input_buffer()
             self._ser.write((line.strip() + "\n").encode())
-            reply = self._ser.readline().decode(errors="ignore").strip()
+            reply = ""
+            for _ in range(4):  # skip [MSG:...] / blank lines until ok / error / ALARM
+                reply = self._ser.readline().decode(errors="ignore").strip()
+                if reply.startswith(("ok", "error", "ALARM")):
+                    break
             return reply
+
+    def clear_alarm(self) -> str:
+        """Recover from a GRBL alarm (e.g. after a crash into the plate).
+
+        Soft-reset (Ctrl-X stops any motion), then $X to unlock. GRBL forgets
+        its position on reset, and a crash may have skipped steps, so the
+        remembered position is marked untrusted: re-zero the origin and
+        confirm A1 before the next run.
+        """
+        if self.VIRTUAL:
+            self.last_status = "Idle (virtual)"
+            return "ok"
+        if self._ser is None or not self._ser.is_open:
+            raise CNCMotionError("CNC is not connected")
+        with self._io:
+            self._ser.write(b"\x18")  # soft reset
+            time.sleep(2.0)  # GRBL reboots and prints its banner
+            self._ser.reset_input_buffer()
+            reply = self._send_raw("$X")
+        if not reply.startswith("ok"):
+            raise CNCMotionError(
+                f"GRBL did not unlock ({reply or 'no reply'}). Power-cycle the mill, reconnect, then try again."
+            )
+        self.x = self.y = self.z = 0.0  # GRBL's frame after reset; true position unknown
+        self._wco = (0.0, 0.0, 0.0)
+        if self.state:
+            self.state.mark_dirty("GRBL alarm cleared; position must be re-zeroed")
+        self.last_status = "Idle (alarm cleared, re-zero needed)"
+        return reply
 
     def restore_position(self) -> None:
         """Tell GRBL where the head really is (it resets to 0,0,0 on power-up/serial open)."""
@@ -135,7 +168,13 @@ class CNC_Machine:
     def set_origin_here(self) -> None:
         """User has jogged/pushed the head to the physical origin: call this point 0,0,0."""
         if not self.VIRTUAL:
-            self._send_raw("G92 X0 Y0 Z0")
+            reply = self._send_raw("G92 X0 Y0 Z0")
+            if not reply.startswith("ok"):
+                # e.g. error:9 = G-code locked out while GRBL is in alarm
+                raise CNCMotionError(
+                    f"GRBL refused to set the origin ({reply or 'no reply'}). "
+                    "If the CNC shows an alarm, click Clear alarm first."
+                )
         self.x = self.y = self.z = 0.0
         self.homed = True
         if self.state and not self.VIRTUAL:
@@ -312,13 +351,20 @@ class CNC_Machine:
             raise CNCMotionError("CNC is not connected")
         outs = []
         ser = self._ser
-        with self._io:
-            for i in range(0, len(cmds), buffer):
-                chunk = "\n".join(cmds[i : i + buffer]) + "\n"
-                ser.write(chunk.encode())
-                self._wait_idle(allow_abort=allow_abort)
-                out = ser.readline().decode(errors="ignore").strip()
-                outs.append(out)
+        try:
+            with self._io:
+                for i in range(0, len(cmds), buffer):
+                    chunk = "\n".join(cmds[i : i + buffer]) + "\n"
+                    ser.write(chunk.encode())
+                    self._wait_idle(allow_abort=allow_abort)
+                    out = ser.readline().decode(errors="ignore").strip()
+                    outs.append(out)
+        except CNCMotionError as exc:
+            # Alarm / hold / timeout: we no longer know where the head is.
+            # Lock runs right away (not only after a restart).
+            if self.state:
+                self.state.mark_dirty(str(exc))
+            raise
         return outs
 
     def move_to_point(

@@ -384,7 +384,10 @@ def api_run_stop():
             cnc.retract_z(allow_abort=False)
             cnc.home(allow_abort=False)
         except Exception as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 400
+            msg = str(exc)
+            if "alarm" in msg.lower():
+                msg += " Click Clear alarm on the Calibrate tab, then re-zero."
+            return jsonify({"ok": False, "error": msg}), 400
         socketio.emit("status", status_payload())
         return jsonify({"ok": True, "message": "Retracted and homed.", **status_payload()})
     controller.request_stop()
@@ -473,12 +476,36 @@ def _cal_location(body) -> str:
     return name
 
 
+@app.route("/api/cnc/clear_alarm", methods=["POST"])
+def api_cnc_clear_alarm():
+    """Soft-reset + $X after a GRBL alarm; position must then be re-zeroed."""
+    if controller.running:
+        return jsonify({"ok": False, "error": "Terminate the run first."}), 409
+    if not (cnc.connected or _virtual):
+        return jsonify({"ok": False, "error": "Connect the CNC first."}), 400
+    try:
+        cnc.clear_alarm()
+    except CNCMotionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    socketio.emit("status", status_payload())
+    return jsonify(
+        {
+            "ok": True,
+            "message": "Alarm cleared. Jog Z up to your origin (Ignore soft limits on), then Set origin here.",
+            **status_payload(),
+        }
+    )
+
+
 @app.route("/api/calibrate/set_origin", methods=["POST"])
 def api_cal_set_origin():
     bad = _cal_guard()
     if bad:
         return bad
-    cnc.set_origin_here()
+    try:
+        cnc.set_origin_here()
+    except CNCMotionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
     socketio.emit("status", status_payload())
     return jsonify({"ok": True, "message": "This spot is now X0 Y0 Z0.", **status_payload()})
 

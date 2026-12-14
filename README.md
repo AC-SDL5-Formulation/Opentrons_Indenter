@@ -254,7 +254,7 @@ Custom labware names (`allen_8_wellplate_20000ul`, `testwell`) must already exis
 | Terminal looks frozen after Bluetooth commands | You may be inside `[bluetooth]#`. Type `quit` and Enter. Next time run those lines **one at a time**. |
 | Force connected but no number | Wait a second, click Zero |
 | Pi UI feels frozen | Stay on **Low Object** |
-| Runs locked after a crash | Calibrate tab → Set origin here (with the probe at your origin) → Go to A1 → confirm or save |
+| Runs locked after a crash / CNC alarm | Calibrate tab → **Clear alarm** (if the CNC pill is red) → jog Z up to your origin with *Ignore soft limits* on → Set origin here → Go to A1 → confirm or save |
 | Probe lands off-centre | Calibrate tab → Go to A1 → jog → Save A1 here |
 
 Legacy scripts (`move_to_locations.py`, `elastic_relaxation.py`, `opentrons_newsetup.py`) still work if you need the old terminal flow. Day-to-day use is the dashboard.

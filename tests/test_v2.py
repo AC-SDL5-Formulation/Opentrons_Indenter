@@ -107,7 +107,7 @@ class StateTests(unittest.TestCase):
         st.begin_move({"x": 10, "y": 10, "z": -5})  # app dies here
         st2 = MachineState(self.path)
         self.assertTrue(st2.dirty)
-        self.assertIn("never finished", st2.lock_reason())
+        self.assertIn("no longer trusted", st2.lock_reason())
 
     def test_completed_move_saves_position(self):
         st = MachineState(self.path)

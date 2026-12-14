@@ -89,6 +89,11 @@
     $("virtual-toggle").checked = !!s.virtual;
 
     $("btnStart").disabled = !s.ready || state.selected.size === 0;
+    $("btnStart").title = s.ready
+      ? state.selected.size === 0 ? "Select at least one well" : "Start the experiment"
+      : s.lock_reason || (running ? "A run is in progress" : "Connect the CNC and force sensor (or turn on Virtual)");
+    const alarm = s.cnc.state === "error" && /alarm/i.test(s.cnc.status || "");
+    $("alarm-box").classList.toggle("hidden", !alarm);
     $("btnStop").disabled = !(running || s.cnc.connected || s.virtual);
     const canMove = (s.cnc.connected || s.virtual) && !running;
     ["btnHome", "btnHomeCard", "btnHomeJog", "btnSetOrigin", "btnGotoA1", "btnSaveA1", "btnConfirmA1", "btnResetA1"].forEach((id) => {
@@ -161,6 +166,7 @@
         el.className = "lock-banner";
         el.innerHTML =
           `<span>🔒 Runs locked: ${reason}</span>` +
+          (/alarm/i.test((s.cnc && s.cnc.status) || "") ? `<button type="button" class="btn btn-stop" data-clear-alarm>Clear alarm</button>` : "") +
           (id === "run-banner" ? `<button type="button" class="btn subtle" data-goto-tab="calibrate">Calibrate</button>` : "");
       } else if (s.virtual && id === "run-banner") {
         el.className = "lock-banner ok";
@@ -758,6 +764,16 @@
     if (!dir) return;
     e.preventDefault();
     if (!e.repeat) jog(dir);
+  });
+
+  async function clearAlarm() {
+    if (!confirm("Clear the CNC alarm? GRBL will soft-reset and unlock. You'll then need to re-zero the origin and confirm A1.")) return;
+    await calCall("/api/cnc/clear_alarm", {}, "Clearing alarm (soft reset + unlock)…");
+    showTab("calibrate");
+  }
+  $("btnClearAlarm").addEventListener("click", clearAlarm);
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("[data-clear-alarm]")) clearAlarm();
   });
 
   $("btnSetOrigin").addEventListener("click", () => {

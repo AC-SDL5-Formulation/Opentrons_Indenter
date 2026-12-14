@@ -163,6 +163,10 @@
             <button type="button" class="chip" data-step="10">10 mm</button>
           </div>
           <p class="pos-big mono" id="pos-readout">X —   Y —   Z —</p>
+          <div id="alarm-box" class="alarm-box hidden">
+            <span><strong>CNC alarm.</strong> GRBL won't move until it's cleared, usually after a crash or a hard stop.</span>
+            <button type="button" class="btn btn-stop" id="btnClearAlarm">Clear alarm</button>
+          </div>
           <label class="ui-switch-row" title="Only for finding the origin when the remembered position is wrong">
             <span class="ui-switch"><input type="checkbox" id="jog-nolimits"><span class="ui-switch-track"></span></span>
             <span class="ui-switch-label">Ignore soft limits (origin finding only)</span>

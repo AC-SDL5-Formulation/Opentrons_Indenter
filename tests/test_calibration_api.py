@@ -22,8 +22,14 @@ class FakeGrbl:
         self.replies = []
         self.is_open = True
         self.log = []
+        self.alarm = False
 
     def write(self, data):
+        if data == b"\x18":  # soft reset: position lost, alarm stays latched
+            self.log.append("^X")
+            self.pos = [0.0, 0.0, 0.0]
+            self.replies = []
+            return
         for line in data.decode().splitlines():
             line = line.strip()
             if not line:
@@ -31,7 +37,16 @@ class FakeGrbl:
             self.log.append(line)
             if line == "?":
                 x, y, z = self.pos
-                self.replies.append(f"<Idle|WPos:{x:.3f},{y:.3f},{z:.3f}|FS:0,0>")
+                st = "Alarm" if self.alarm else "Idle"
+                self.replies.append(f"<{st}|WPos:{x:.3f},{y:.3f},{z:.3f}|FS:0,0>")
+                continue
+            if line == "$X":
+                self.alarm = False
+                self.replies.append("[MSG:Caution: Unlocked]")
+                self.replies.append("ok")
+                continue
+            if self.alarm:
+                self.replies.append("error:9")
                 continue
             if line.startswith("G91"):
                 self.relative = True
@@ -51,7 +66,7 @@ class FakeGrbl:
         return (self.replies.pop(0) if self.replies else "ok").encode() + b"\n"
 
     def reset_input_buffer(self):
-        pass
+        self.replies = []
 
     def close(self):
         self.is_open = False
@@ -131,6 +146,38 @@ class CalibrationApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.grbl.pos, [0.0, 0.0, 0.0])
         self.assertEqual(self.server.machine_state.position, {"x": 0.0, "y": 0.0, "z": 0.0})
+
+    def test_recover_after_crash_alarm(self):
+        # calibrated and unlocked
+        self.post("/api/calibrate/set_origin")
+        self.post("/api/calibrate/goto_well", {"index": 0, "z": 0})
+        self.post("/api/calibrate/confirm_a1")
+        self.assertEqual(self.c.get("/api/status").get_json()["lock_reason"], "")
+
+        # probe hits the plate, GRBL alarms mid-move
+        self.grbl.alarm = True
+        r = self.post("/api/calibrate/goto_well", {"index": 1, "z": -5})
+        self.assertEqual(r.status_code, 400)
+        st = self.c.get("/api/status").get_json()
+        self.assertIn("no longer trusted", st["lock_reason"])  # locked immediately, no restart needed
+        self.assertEqual(self.post("/api/run/start", {"wells": [0]}).status_code, 423)
+
+        # set origin is refused while alarmed instead of silently 'succeeding'
+        r = self.post("/api/calibrate/set_origin")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Clear alarm", r.get_json()["error"])
+
+        # clear alarm -> re-zero -> confirm A1 -> unlocked
+        r = self.post("/api/cnc/clear_alarm")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn("^X", self.grbl.log)
+        self.assertIn("$X", self.grbl.log)
+        self.assertTrue(r.get_json()["lock_reason"])
+        self.assertEqual(self.post("/api/calibrate/set_origin").status_code, 200)
+        self.post("/api/calibrate/goto_well", {"index": 0, "z": 0})
+        r = self.post("/api/calibrate/confirm_a1")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["lock_reason"], "")
 
 
 if __name__ == "__main__":
