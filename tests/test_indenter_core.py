@@ -114,8 +114,8 @@ class ForceLatestTests(unittest.TestCase):
 
         latest = force.read_latest()
 
-        self.assertEqual(latest, -0.9)
-        self.assertEqual(force.last_force_n, -0.9)
+        self.assertEqual(latest, 0.9)  # same sign as main (no negation)
+        self.assertEqual(force.last_force_n, 0.9)
         self.assertTrue(device._responses.empty())
         self.assertEqual(device.read_calls, 3)
         self.assertEqual(device._channel.values, [])

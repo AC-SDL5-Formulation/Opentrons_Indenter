@@ -149,7 +149,18 @@ class IndentController:
     def _read_force(self, settings: RunSettings) -> float:
         if self.cnc.z is not None:
             self.force.set_virtual_z(self.cnc.z)
-        return self.force.read_stable(settings.read_samples)
+        value = self.force.read_stable(settings.read_samples)
+        if value < -abs(settings.wrong_sign_abort_n):
+            # Pressing into a sample must read positive. A clearly negative
+            # value means the sign is flipped, so contact would never be
+            # detected and the probe would keep descending. Stop instead.
+            raise CNCMotionError(
+                f"Force read {value:.3f} N while pressing down. The force sign looks inverted, "
+                "so contact can't be detected. Check the Force pill while pushing the probe up "
+                "by hand (it should go positive), then switch 'Invert force sign' under Advanced "
+                "if needed."
+            )
+        return value
 
     def _move_z(self, z: float, settings: RunSettings) -> bool:
         """Move Z; returns False (instead of raising) if z is below the mill's travel."""
@@ -160,6 +171,10 @@ class IndentController:
             return False
         self.cnc.move_to_point(z=z, speed=settings.speed)
         self.force.set_virtual_z(z)
+        if settings.step_dwell_s > 0 and not settings.virtual:
+            # main paused >= 1 s per move (serial reopen + wake_up sleep)
+            self._abort.wait(settings.step_dwell_s)
+            self._check_abort()
         return True
 
     def _open_csv(self, settings: RunSettings) -> None:
@@ -199,6 +214,7 @@ class IndentController:
         self.cnc.VIRTUAL = settings.virtual
         self.force.VIRTUAL = settings.virtual
         self.cnc.should_abort = self._abort.is_set
+        self.force.invert = bool(settings.invert_force)
         self.well_states = {int(w): "pending" for w in settings.wells}
         self._emit(
             "run_started",

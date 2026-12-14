@@ -103,6 +103,7 @@ class ForceSensor:
         self.device_name = ""
         self.last_force_n: Optional[float] = None
         self.blank = 0.0
+        self.invert = False  # flip the force sign (UI toggle; off = main)
         self.last_error = ""
         self._godirect = None
         self._device = None
@@ -291,6 +292,8 @@ class ForceSensor:
             val = 0.005 + random.random() * 0.01
         else:
             val = 0.02 + depth * 0.85 + random.random() * 0.01
+        if depth > 0 and self.invert:
+            val = -val
         self.last_force_n = val
         return val
 
@@ -359,8 +362,15 @@ class ForceSensor:
                 pass
             if not values:
                 continue
-            # gdx.read() returns the negated raw value; keep that sign for thresholds.
-            sample = -float(values[-1])
+            # Same sign as main's move_to_locations.py: gdx.read() returns
+            # sensor.values unchanged and main used measurements[0] - blank
+            # directly, with compression reading positive. (The ian branch
+            # negated this, so contact was never detected and the probe kept
+            # descending.) `invert` is a UI toggle for a sensor mounted the
+            # other way round.
+            sample = float(values[-1])
+            if self.invert:
+                sample = -sample
             if "force" in desc.lower():
                 preferred.append(sample)
             else:

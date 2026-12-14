@@ -37,6 +37,14 @@ class RunSettings:
     blank_average: bool = False  # False = main (last reading); True = mean of reads
     read_samples: int = 8  # main: 8 reads per step, keep the 8th
 
+    # --- force sign + pacing ---
+    invert_force: bool = False  # off = main (compression reads positive)
+    wrong_sign_abort_n: float = 0.2  # stop if force goes this negative while pressing
+    # main reopened the serial port and slept 1 s (wake_up) before EVERY move,
+    # so each step paused >= 1 s. Hydrogels are viscoelastic, so this pause is
+    # part of the method: keep 1.0 to reproduce main / thesis data.
+    step_dwell_s: float = 1.0
+
     # --- approach + indent (main values) ---
     coarse_approach: bool = True
     coarse_step: float = 0.5

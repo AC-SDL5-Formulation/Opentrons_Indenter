@@ -56,6 +56,31 @@ class MainParityTests(unittest.TestCase):
         self.assertFalse(s.stop_on_crack)
 
 
+class ForceSignTests(unittest.TestCase):
+    class _S:
+        sensor_description = "Force"
+
+        def __init__(self, v):
+            self.values = [v]
+
+        def clear(self):
+            self.values = []
+
+    def test_raw_sign_matches_main(self):
+        f = ForceSensor()
+        self.assertEqual(f._value_from_sensors([self._S(1.25)]), 1.25)  # main used the value as-is
+
+    def test_invert_toggle(self):
+        f = ForceSensor()
+        f.invert = True
+        self.assertEqual(f._value_from_sensors([self._S(1.25)]), -1.25)
+
+    def test_defaults_include_main_pacing(self):
+        s = RunSettings()
+        self.assertFalse(s.invert_force)
+        self.assertEqual(s.step_dwell_s, 1.0)
+
+
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -192,6 +217,20 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(rows), done["rows"])
         self.assertEqual(done["wells"]["A1"], "stopped")
         self.assertEqual(done["wells"]["C1"], "pending")
+        self.assertEqual((self.cnc.x, self.cnc.y, self.cnc.z), (0, 0, 0))
+
+    def test_inverted_sign_stops_instead_of_plunging(self):
+        s = self._settings([0, 1])
+        s.invert_force = True
+        self.ctl.start(s)
+        self.ctl.join(60)
+        done = [p for e, p in self.events if e == "run_complete"][-1]
+        self.assertEqual(done["status"], "error")
+        self.assertIn("inverted", done["error"])
+        self.assertEqual(done["wells"]["A1"], "skipped")
+        # probe never went much past contact (simulated surface ~ -20.5 mm)
+        zs = [p["z"] for e, p in self.events if e == "force" and "z" in p]
+        self.assertGreater(min(zs), -23)
         self.assertEqual((self.cnc.x, self.cnc.y, self.cnc.z), (0, 0, 0))
 
 

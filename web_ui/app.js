@@ -398,6 +398,14 @@
       ],
     },
     {
+      title: "Force sign and pacing",
+      fields: [
+        ["invert_force", "Invert force sign (off = main: pressing reads positive)"],
+        ["wrong_sign_abort_n", "Stop if force goes below −this while pressing (N)", 0.05],
+        ["step_dwell_s", "Pause after each step (s). main paused ~1 s per move", 0.1],
+      ],
+    },
+    {
       title: "Blank",
       fields: [
         ["home_at_start", "Home before starting"],

@@ -219,6 +219,12 @@ Calculations are unchanged from `main`:
 - strain % = distance / height × 100
 - stress = F / 25.52 mm² × 1000. This is the same number `main` wrote as `stress_mPa`, but the unit is really **kPa**, so the column is now `stress_kPa`.
 
+### Force sign and step pacing
+
+- **Pressing into a sample must read positive**, as in `main`. Quick check before a run: watch the Force pill and push the probe up with a finger. It should go positive. If it goes negative, turn on **Invert force sign** under Advanced.
+- If the force goes clearly negative (below −0.2 N) during an approach or indent, the run stops, lifts and homes. A flipped sign would otherwise mean contact is never detected and the probe keeps descending.
+- **Pause after each step: 1.0 s.** `main` reopened the serial port and slept 1 s before every move, so each step had a built-in pause. Hydrogels are viscoelastic, so a faster step rate gives different forces. Keep 1.0 s to compare with older data.
+
 ### Results tab
 
 Lists every CSV in `results/` with a download link. Each CSV has a matching `.settings.json` with the exact settings and wells used. Rows are written to disk as they are measured, so a crash still leaves the data up to that point.
